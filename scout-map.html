@@ -495,12 +495,18 @@
   function clampPan() {
     const vw = mapWrap.clientWidth;
     const vh = mapWrap.clientHeight;
-    const maxX = 0;
-    const minX = Math.min(0, vw - imgW * scale);
-    const maxY = 0;
-    const minY = Math.min(0, vh - imgH * scale);
-    panX = Math.max(minX, Math.min(maxX, panX));
-    panY = Math.max(minY, Math.min(maxY, panY));
+    const scaledW = imgW * scale;
+    const scaledH = imgH * scale;
+    if (scaledW <= vw) {
+      panX = (vw - scaledW) / 2;
+    } else {
+      panX = Math.max(vw - scaledW, Math.min(0, panX));
+    }
+    if (scaledH <= vh) {
+      panY = (vh - scaledH) / 2;
+    } else {
+      panY = Math.max(vh - scaledH, Math.min(0, panY));
+    }
   }
 
   function fitMap() {
