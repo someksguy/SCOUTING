@@ -94,7 +94,9 @@
 
   #map-stage {
     position: absolute;
-    transform-origin: 0 0;
+    top: 0;
+    left: 0;
+    transform-origin: center center;
     will-change: transform;
   }
 
@@ -482,30 +484,59 @@
   const toast       = document.getElementById('toast');
 
   // ── Pan / Zoom ────────────────────────────────────────────
-  let scale  = 1;
-  let panX   = 0;
-  let panY   = 0;
-  let imgW   = 0;
-  let imgH   = 0;
+  // The stage's transform-origin is its own center (imgW/2, imgH/2).
+  // We track which point of the IMAGE (in natural pixel coordinates)
+  // is currently sitting at the center of the viewport, plus the scale.
+  // Screen <-> image conversions and the transform itself are both
+  // derived from that single center point, so there's no top-left
+  // drift to account for.
+  let scale   = 1;
+  let centerX = 0;   // image-space x currently at viewport center
+  let centerY = 0;   // image-space y currently at viewport center
+  let imgW    = 0;
+  let imgH    = 0;
 
   function applyTransform() {
-    mapStage.style.transform = `translate(${panX}px,${panY}px) scale(${scale})`;
+    const vw = mapWrap.clientWidth;
+    const vh = mapWrap.clientHeight;
+    // Because transform-origin is the stage's own center (imgW/2, imgH/2),
+    // that point maps to: origin + scale*(origin - origin) + translate
+    // = origin + translate. We want it to land at (centerX, centerY)'s
+    // screen position, i.e. we solve for the translate that puts image
+    // point (centerX, centerY) at viewport point (vw/2, vh/2):
+    //   vw/2 = imgW/2 + scale*(centerX - imgW/2) + tx
+    const tx = vw / 2 - imgW / 2 - scale * (centerX - imgW / 2);
+    const ty = vh / 2 - imgH / 2 - scale * (centerY - imgH / 2);
+    mapStage.style.transform = `translate(${tx}px,${ty}px) scale(${scale})`;
   }
 
-  function clampPan() {
+  // Convert a point in mapWrap-relative screen pixels to image-space coords
+  function screenToImage(sx, sy) {
+    const vw = mapWrap.clientWidth;
+    const vh = mapWrap.clientHeight;
+    return {
+      x: centerX + (sx - vw / 2) / scale,
+      y: centerY + (sy - vh / 2) / scale
+    };
+  }
+
+  function clampCenter() {
     const vw = mapWrap.clientWidth;
     const vh = mapWrap.clientHeight;
     const scaledW = imgW * scale;
     const scaledH = imgH * scale;
+
     if (scaledW <= vw) {
-      panX = (vw - scaledW) / 2;
+      centerX = imgW / 2;
     } else {
-      panX = Math.max(vw - scaledW, Math.min(0, panX));
+      const halfVisibleW = (vw / 2) / scale;
+      centerX = Math.max(halfVisibleW, Math.min(imgW - halfVisibleW, centerX));
     }
     if (scaledH <= vh) {
-      panY = (vh - scaledH) / 2;
+      centerY = imgH / 2;
     } else {
-      panY = Math.max(vh - scaledH, Math.min(0, panY));
+      const halfVisibleH = (vh / 2) / scale;
+      centerY = Math.max(halfVisibleH, Math.min(imgH - halfVisibleH, centerY));
     }
   }
 
@@ -514,9 +545,9 @@
     const vh = mapWrap.clientHeight;
     const sx = vw / imgW;
     const sy = vh / imgH;
-    scale = Math.min(sx, sy, 1);
-    panX  = (vw - imgW * scale) / 2;
-    panY  = (vh - imgH * scale) / 2;
+    scale   = Math.min(sx, sy, 1);
+    centerX = imgW / 2;
+    centerY = imgH / 2;
     applyTransform();
   }
 
@@ -539,13 +570,25 @@
   document.getElementById('btn-zoom-out').addEventListener('click', () => zoomAt(mapWrap.clientWidth/2, mapWrap.clientHeight/2, 0.8));
   document.getElementById('btn-zoom-reset').addEventListener('click', fitMap);
 
+  // cx, cy are mapWrap-relative screen coordinates of the zoom anchor
+  // (e.g. the cursor, or the viewport center for the +/- buttons).
   function zoomAt(cx, cy, factor) {
     const newScale = Math.max(0.2, Math.min(5, scale * factor));
-    const ratio    = newScale / scale;
-    panX = cx - ratio * (cx - panX);
-    panY = cy - ratio * (cy - panY);
+    if (newScale === scale) return;
+
+    // Image-space point currently under the anchor, before rescaling.
+    const anchor = screenToImage(cx, cy);
+
+    const vw = mapWrap.clientWidth;
+    const vh = mapWrap.clientHeight;
+
     scale = newScale;
-    clampPan();
+    // Re-solve for the center that keeps `anchor` under the same
+    // screen position (cx, cy) at the new scale.
+    centerX = anchor.x - (cx - vw / 2) / scale;
+    centerY = anchor.y - (cy - vh / 2) / scale;
+
+    clampCenter();
     applyTransform();
   }
 
@@ -560,21 +603,21 @@
   }, { passive: false });
 
   // Pan via drag
-  let dragging   = false;
-  let dragStartX = 0;
-  let dragStartY = 0;
-  let panStartX  = 0;
-  let panStartY  = 0;
-  let moved      = false;
+  let dragging     = false;
+  let dragStartX   = 0;
+  let dragStartY   = 0;
+  let centerStartX = 0;
+  let centerStartY = 0;
+  let moved        = false;
 
   mapWrap.addEventListener('mousedown', e => {
     if (e.button !== 0) return;
-    dragging   = true;
-    moved      = false;
-    dragStartX = e.clientX;
-    dragStartY = e.clientY;
-    panStartX  = panX;
-    panStartY  = panY;
+    dragging     = true;
+    moved        = false;
+    dragStartX   = e.clientX;
+    dragStartY   = e.clientY;
+    centerStartX = centerX;
+    centerStartY = centerY;
     mapWrap.style.cursor = 'grabbing';
   });
   window.addEventListener('mousemove', e => {
@@ -582,9 +625,11 @@
     const dx = e.clientX - dragStartX;
     const dy = e.clientY - dragStartY;
     if (Math.abs(dx) + Math.abs(dy) > 4) moved = true;
-    panX = panStartX + dx;
-    panY = panStartY + dy;
-    clampPan();
+    // Dragging the screen by (dx, dy) shifts the centered image point
+    // by the opposite amount, scaled into image space.
+    centerX = centerStartX - dx / scale;
+    centerY = centerStartY - dy / scale;
+    clampCenter();
     applyTransform();
   });
   window.addEventListener('mouseup', e => {
@@ -600,10 +645,9 @@
     if (e.target.closest('.pin')) return;
 
     const rect  = mapWrap.getBoundingClientRect();
-    const cx    = (e.clientX - rect.left - panX) / scale;
-    const cy    = (e.clientY - rect.top  - panY) / scale;
-    const fx    = cx / imgW;
-    const fy    = cy / imgH;
+    const pt    = screenToImage(e.clientX - rect.left, e.clientY - rect.top);
+    const fx    = pt.x / imgW;
+    const fy    = pt.y / imgH;
     if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return;
 
     const id = 'pin_' + Date.now();
@@ -765,11 +809,9 @@
   function scrollToPin(id) {
     const p = pins[id];
     if (!p) return;
-    const vw = mapWrap.clientWidth;
-    const vh = mapWrap.clientHeight;
-    panX = vw/2 - p.x * imgW * scale;
-    panY = vh/2 - p.y * imgH * scale;
-    clampPan();
+    centerX = p.x * imgW;
+    centerY = p.y * imgH;
+    clampCenter();
     applyTransform();
   }
 
