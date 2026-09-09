@@ -229,17 +229,24 @@
   #save-status.saved { color: #7a9a5a; }
 
   #btn-delete {
-    background: none;
-    border: 1px solid var(--danger);
-    color: var(--danger);
+    position: absolute;
+    top: 75%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    background: #ffe14d;
+    border: 1px solid #ffe14d;
+    color: #1a1710;
     font-family: 'Courier New', Courier, monospace;
     font-size: 12px;
-    padding: 5px 12px;
+    font-weight: bold;
+    padding: 7px 16px;
     cursor: pointer;
     border-radius: 2px;
-    transition: background 0.12s;
+    white-space: nowrap;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
   }
-  #btn-delete:hover { background: var(--danger); color: #f0d0c0; }
+  #btn-delete:hover { background: var(--danger); border-color: var(--danger); color: #f0d0c0; }
 
   /* ── Notes list sidebar ── */
   #list-panel {
