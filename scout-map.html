@@ -7,14 +7,14 @@
 <!--
   STEAM OVERLAY SETUP
   ════════════════════
-  1. In Steam: View → Settings → In-Game → tick "Enable the Steam Overlay"
-  2. Launch Skyrim through Steam
-  3. Press Shift+Tab to open the overlay
-  4. Click the Web Browser icon (bottom of overlay)
-  5. In the address bar, type the full path to this file:
+1. In Steam: View → Settings → In-Game → tick "Enable the Steam Overlay"
+2. Launch Skyrim through Steam
+3. Press Shift+Tab to open the overlay
+4. Click the Web Browser icon (bottom of overlay)
+5. In the address bar, type the full path to this file:
        file:///C:/Users/YourName/Desktop/scout-map.html
      (adjust the path to wherever you saved it)
-  6. Bookmark it so you can return instantly each session
+6. Bookmark it so you can return instantly each session
 
   Notes persist in the overlay browser's localStorage.
   They survive game restarts as long as you use the same browser (overlay).
@@ -57,7 +57,7 @@
     display: flex;
     align-items: center;
     padding: 0 16px;
-    gap: 20px;
+    gap: 14px;
     z-index: 200;
   }
 
@@ -74,6 +74,7 @@
   #pin-count {
     font-size: 12px;
     color: var(--muted);
+    white-space: nowrap;
   }
 
   #hint {
@@ -81,6 +82,9 @@
     font-size: 11px;
     color: var(--muted);
     font-style: italic;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   /* ── Map container ── */
@@ -331,7 +335,7 @@
     color: #d4c898;
     font-family: 'Courier New', Courier, monospace;
     font-size: 12px;
-    padding: 5px 12px;
+    padding: 5px 10px;
     cursor: pointer;
     border-radius: 2px;
     display: flex;
@@ -406,6 +410,19 @@
     </svg>
     All entries
   </button>
+  <button class="tool-btn" id="btn-export" title="Download backup JSON">
+    <svg width="13" height="13" viewBox="0 0 13 13" fill="none">
+      <path d="M6.5 1v8M3.5 6l3 3 3-3M1.5 11.5h10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    Export
+  </button>
+  <button class="tool-btn" id="btn-import" title="Load backup or shared JSON">
+    <svg width="13" height="13" viewBox="0 0 13 13" fill="none">
+      <path d="M6.5 9V1M3.5 4l3-3 3 3M1.5 11.5h10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    Import
+  </button>
+  <input type="file" id="import-file" accept=".json,application/json" style="display:none;">
   <span id="hint">Click the map to drop an intelligence marker</span>
 </div>
 
@@ -484,19 +501,14 @@
   const listPanel   = document.getElementById('list-panel');
   const titleInput  = document.getElementById('title-input');
   const noteTA      = document.getElementById('note-textarea');
-  const coordsEl   = document.getElementById('panel-coords');
+  const coordsEl    = document.getElementById('panel-coords');
   const saveStatus  = document.getElementById('save-status');
   const pinCount    = document.getElementById('pin-count');
   const notesList   = document.getElementById('notes-list');
   const toast       = document.getElementById('toast');
+  const importFile  = document.getElementById('import-file');
 
   // ── Pan / Zoom ────────────────────────────────────────────
-  // The stage's transform-origin is its own center (imgW/2, imgH/2).
-  // We track which point of the IMAGE (in natural pixel coordinates)
-  // is currently sitting at the center of the viewport, plus the scale.
-  // Screen <-> image conversions and the transform itself are both
-  // derived from that single center point, so there's no top-left
-  // drift to account for.
   let scale   = 1;
   let centerX = 0;   // image-space x currently at viewport center
   let centerY = 0;   // image-space y currently at viewport center
@@ -506,18 +518,11 @@
   function applyTransform() {
     const vw = mapWrap.clientWidth;
     const vh = mapWrap.clientHeight;
-    // Because transform-origin is the stage's own center (imgW/2, imgH/2),
-    // that point maps to: origin + scale*(origin - origin) + translate
-    // = origin + translate. We want it to land at (centerX, centerY)'s
-    // screen position, i.e. we solve for the translate that puts image
-    // point (centerX, centerY) at viewport point (vw/2, vh/2):
-    //   vw/2 = imgW/2 + scale*(centerX - imgW/2) + tx
     const tx = vw / 2 - imgW / 2 - scale * (centerX - imgW / 2);
     const ty = vh / 2 - imgH / 2 - scale * (centerY - imgH / 2);
     mapStage.style.transform = `translate(${tx}px,${ty}px) scale(${scale})`;
   }
 
-  // Convert a point in mapWrap-relative screen pixels to image-space coords
   function screenToImage(sx, sy) {
     const vw = mapWrap.clientWidth;
     const vh = mapWrap.clientHeight;
@@ -564,7 +569,6 @@
     fitMap();
     renderAllPins();
   });
-  // If already cached
   if (mapImg.complete && mapImg.naturalWidth) {
     imgW = mapImg.naturalWidth;
     imgH = mapImg.naturalHeight;
@@ -577,21 +581,15 @@
   document.getElementById('btn-zoom-out').addEventListener('click', () => zoomAt(mapWrap.clientWidth/2, mapWrap.clientHeight/2, 0.8));
   document.getElementById('btn-zoom-reset').addEventListener('click', fitMap);
 
-  // cx, cy are mapWrap-relative screen coordinates of the zoom anchor
-  // (e.g. the cursor, or the viewport center for the +/- buttons).
   function zoomAt(cx, cy, factor) {
     const newScale = Math.max(0.2, Math.min(5, scale * factor));
     if (newScale === scale) return;
 
-    // Image-space point currently under the anchor, before rescaling.
     const anchor = screenToImage(cx, cy);
-
     const vw = mapWrap.clientWidth;
     const vh = mapWrap.clientHeight;
 
     scale = newScale;
-    // Re-solve for the center that keeps `anchor` under the same
-    // screen position (cx, cy) at the new scale.
     centerX = anchor.x - (cx - vw / 2) / scale;
     centerY = anchor.y - (cy - vh / 2) / scale;
 
@@ -632,8 +630,6 @@
     const dx = e.clientX - dragStartX;
     const dy = e.clientY - dragStartY;
     if (Math.abs(dx) + Math.abs(dy) > 4) moved = true;
-    // Dragging the screen by (dx, dy) shifts the centered image point
-    // by the opposite amount, scaled into image space.
     centerX = centerStartX - dx / scale;
     centerY = centerStartY - dy / scale;
     clampCenter();
@@ -648,7 +644,6 @@
   // ── Click to place pin ────────────────────────────────────
   mapWrap.addEventListener('click', e => {
     if (moved) return;
-    // Ignore clicks on existing pins or panels
     if (e.target.closest('.pin')) return;
 
     const rect  = mapWrap.getBoundingClientRect();
@@ -698,6 +693,7 @@
 
   function renderAllPins() {
     document.querySelectorAll('.pin').forEach(el => el.remove());
+    if (!imgW || !imgH) return;
     Object.keys(pins).forEach(renderPin);
     updatePinCount();
   }
@@ -746,6 +742,7 @@
 
   function doSave() {
     if (!selectedId || !pins[selectedId]) return;
+    clearTimeout(saveTimer);
     pins[selectedId].title = titleInput.value.trim();
     pins[selectedId].note  = noteTA.value;
     savePins(pins);
@@ -775,6 +772,112 @@
   document.getElementById('btn-close-panel').addEventListener('click', () => {
     doSave();
     deselectPin();
+  });
+
+  // ── Export / Import ───────────────────────────────────────
+  document.getElementById('btn-export').addEventListener('click', () => {
+    doSave(); // flush any pending edits first
+    const count = Object.keys(pins).length;
+    if (count === 0) {
+      showToast('No markers to export');
+      return;
+    }
+    const payload = {
+      app: 'field-intelligence-scout-map',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      pins: pins
+    };
+    const json = JSON.stringify(payload, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement('a');
+    const date = new Date().toISOString().slice(0, 10);
+    a.href     = url;
+    a.download = `scout-map-${date}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`Exported ${count} ${count === 1 ? 'entry' : 'entries'}`);
+  });
+
+  document.getElementById('btn-import').addEventListener('click', () => {
+    importFile.value = ''; // allow re-importing the same file
+    importFile.click();
+  });
+
+  importFile.addEventListener('change', e => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = ev => {
+      try {
+        const parsed = JSON.parse(ev.target.result);
+        // Support both wrapped export format and raw pins object
+        const rawPins = (parsed && typeof parsed.pins === 'object' && !Array.isArray(parsed.pins))
+          ? parsed.pins
+          : parsed;
+
+        if (!rawPins || typeof rawPins !== 'object' || Array.isArray(rawPins)) {
+          throw new Error('Invalid format');
+        }
+
+        const validEntries = {};
+        for (const [key, val] of Object.entries(rawPins)) {
+          if (val && typeof val.x === 'number' && typeof val.y === 'number') {
+            const id = String(val.id || key);
+            validEntries[id] = {
+              id: id,
+              x: Math.max(0, Math.min(1, val.x)),
+              y: Math.max(0, Math.min(1, val.y)),
+              title: typeof val.title === 'string' ? val.title : '',
+              note: typeof val.note === 'string' ? val.note : '',
+              created: typeof val.created === 'number' ? val.created : Date.now()
+            };
+          }
+        }
+
+        const importCount = Object.keys(validEntries).length;
+        if (importCount === 0) {
+          showToast('No valid markers found in file');
+          return;
+        }
+
+        const existingCount = Object.keys(pins).length;
+        if (existingCount > 0) {
+          const merge = confirm(
+            `Found ${importCount} marker(s) in file.\n\n` +
+            `Click OK to MERGE with your current ${existingCount} marker(s).\n` +
+            `Click Cancel to OVERWRITE your current map.`
+          );
+          if (merge) {
+            for (const [id, entry] of Object.entries(validEntries)) {
+              // Avoid ID collision if two players dropped pins at the exact same millisecond
+              let targetId = id;
+              while (pins[targetId] && (pins[targetId].x !== entry.x || pins[targetId].y !== entry.y)) {
+                targetId = id + '_' + Math.floor(Math.random() * 10000);
+              }
+              pins[targetId] = { ...entry, id: targetId };
+            }
+          } else {
+            pins = validEntries;
+          }
+        } else {
+          pins = validEntries;
+        }
+
+        savePins(pins);
+        deselectPin();
+        renderAllPins();
+        updateList();
+        showToast(`Loaded ${importCount} ${importCount === 1 ? 'entry' : 'entries'}`);
+      } catch (err) {
+        showToast('Failed to read JSON file');
+      }
+    };
+    reader.readAsText(file);
   });
 
   // ── Notes list ────────────────────────────────────────────
