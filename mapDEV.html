@@ -1,0 +1,964 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Field Intelligence — Scout Map</title>
+<!--
+  STEAM OVERLAY SETUP
+  ════════════════════
+1. In Steam: View → Settings → In-Game → tick "Enable the Steam Overlay"
+2. Launch Skyrim through Steam
+3. Press Shift+Tab to open the overlay
+4. Click the Web Browser icon (bottom of overlay)
+5. In the address bar, type the full path to this file:
+       file:///C:/Users/YourName/Desktop/scout-map.html
+     (adjust the path to wherever you saved it)
+6. Bookmark it so you can return instantly each session
+
+  Notes persist in the overlay browser's localStorage.
+  They survive game restarts as long as you use the same browser (overlay).
+  The map image (field-map.jpg) must be in the same folder as this file.
+-->
+<style>
+  /* System fonts — no external requests, works in Steam overlay */
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --ink:        #1a1710;
+    --parchment:  #2a2720;
+    --dim:        #3d3a30;
+    --muted:      #6b6550;
+    --accent:     #c8a84b;
+    --accent-dim: #8a7030;
+    --danger:     #8b3a2a;
+    --panel:      #211f19;
+    --border:     rgba(200,168,75,0.18);
+    --pin-new:    #c8a84b;
+    --pin-hover:  #e8c86b;
+  }
+
+  html, body {
+    height: 100%;
+    background: var(--ink);
+    color: #d4c898;
+    font-family: 'Courier New', Courier, monospace;
+    overflow: hidden;
+  }
+
+  /* ── Header ── */
+  #header {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    height: 44px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    padding: 0 16px;
+    gap: 14px;
+    z-index: 200;
+  }
+
+  #header h1 {
+    font-family: Georgia, 'Times New Roman', serif;
+    font-size: 17px;
+    color: var(--accent);
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+
+  #header .sep { color: var(--muted); }
+
+  #pin-count {
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  #hint {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--muted);
+    font-style: italic;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* ── Map container ── */
+  #map-wrap {
+    position: fixed;
+    top: 44px; left: 0; right: 0; bottom: 0;
+    overflow: hidden;
+    cursor: crosshair;
+    background: #0e0d0a;
+  }
+
+  #map-stage {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: center center;
+    will-change: transform;
+  }
+
+  #map-img {
+    display: block;
+    /* replaced by user's field-map.jpg at runtime */
+    max-width: none;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+
+  /* ── Pins ── */
+  .pin {
+    position: absolute;
+    width: 66px;
+    height: 66px;
+    transform: translate(-50%, -100%);
+    cursor: pointer;
+    z-index: 10;
+    transition: filter 0.12s;
+  }
+  .pin:hover { filter: brightness(1.5); }
+  .pin svg { width: 100%; height: 100%; }
+
+  .pin.selected svg .pin-head { fill: var(--pin-hover); }
+
+  /* ── Side panel ── */
+  #panel {
+    position: fixed;
+    top: 44px;
+    right: 0;
+    width: 320px;
+    bottom: 0;
+    background: var(--panel);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    transform: translateX(100%);
+    transition: transform 0.22s cubic-bezier(.4,0,.2,1);
+    z-index: 150;
+  }
+  #panel.open { transform: translateX(0); }
+
+  #panel-header {
+    padding: 14px 16px 10px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  #panel-header h2 {
+    font-family: Georgia, 'Times New Roman', serif;
+    font-size: 15px;
+    color: var(--accent);
+    line-height: 1.3;
+    flex: 1;
+    min-width: 0;
+  }
+
+  #panel-coords {
+    font-size: 10px;
+    color: var(--muted);
+    margin-top: 3px;
+    font-style: italic;
+  }
+
+  #btn-close-panel {
+    background: none;
+    border: none;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 18px;
+    line-height: 1;
+    padding: 0;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+  #btn-close-panel:hover { color: #d4c898; }
+
+  #title-input {
+    width: 100%;
+    background: none;
+    border: none;
+    border-bottom: 1px solid var(--border);
+    color: var(--accent);
+    font-family: Georgia, 'Times New Roman', serif;
+    font-size: 15px;
+    padding: 2px 0 4px;
+    outline: none;
+  }
+  #title-input:focus { border-bottom-color: var(--accent); }
+  #title-input::placeholder { color: var(--muted); font-style: italic; }
+
+  #note-body {
+    flex: 1;
+    padding: 14px 16px;
+    overflow-y: auto;
+  }
+
+  #note-textarea {
+    width: 100%;
+    height: 100%;
+    min-height: 200px;
+    background: none;
+    border: none;
+    color: #d4c898;
+    font-family: 'Courier New', Courier, monospace;
+    font-size: 13px;
+    line-height: 1.7;
+    resize: none;
+    outline: none;
+  }
+  #note-textarea::placeholder { color: var(--muted); font-style: italic; }
+
+  #panel-footer {
+    padding: 10px 16px 14px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  #save-status {
+    font-size: 11px;
+    color: var(--muted);
+    flex: 1;
+    font-style: italic;
+  }
+  #save-status.saved { color: #7a9a5a; }
+
+  #btn-delete {
+    position: absolute;
+    top: 75%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    background: #ffe14d;
+    border: 1px solid #ffe14d;
+    color: #1a1710;
+    font-family: 'Courier New', Courier, monospace;
+    font-size: 12px;
+    font-weight: bold;
+    padding: 7px 16px;
+    cursor: pointer;
+    border-radius: 2px;
+    white-space: nowrap;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
+  }
+  #btn-delete:hover { background: var(--danger); border-color: var(--danger); color: #f0d0c0; }
+
+  /* ── Notes list sidebar ── */
+  #list-panel {
+    position: fixed;
+    top: 44px;
+    left: 0;
+    width: 260px;
+    bottom: 0;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    transform: translateX(-100%);
+    transition: transform 0.22s cubic-bezier(.4,0,.2,1);
+    z-index: 150;
+  }
+  #list-panel.open { transform: translateX(0); }
+
+  #list-header {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+  }
+  #list-header h2 {
+    font-family: Georgia, 'Times New Roman', serif;
+    font-size: 14px;
+    color: var(--accent);
+    flex: 1;
+  }
+  #btn-close-list {
+    background: none; border: none;
+    color: var(--muted); cursor: pointer;
+    font-size: 18px; line-height: 1;
+  }
+  #btn-close-list:hover { color: #d4c898; }
+
+  #notes-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 6px 0;
+  }
+
+  .note-item {
+    padding: 9px 14px;
+    cursor: pointer;
+    border-bottom: 1px solid rgba(200,168,75,0.07);
+    transition: background 0.1s;
+  }
+  .note-item:hover { background: var(--dim); }
+  .note-item.active { background: var(--dim); border-left: 2px solid var(--accent); padding-left: 12px; }
+
+  .note-item-title {
+    font-family: Georgia, 'Times New Roman', serif;
+    font-size: 13px;
+    color: var(--accent);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .note-item-preview {
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #list-empty {
+    padding: 20px 14px;
+    font-size: 12px;
+    color: var(--muted);
+    font-style: italic;
+    text-align: center;
+  }
+
+  /* ── Toolbar buttons ── */
+  .tool-btn {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: #d4c898;
+    font-family: 'Courier New', Courier, monospace;
+    font-size: 12px;
+    padding: 5px 10px;
+    cursor: pointer;
+    border-radius: 2px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transition: border-color 0.12s, color 0.12s;
+    white-space: nowrap;
+  }
+  .tool-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .tool-btn.active { border-color: var(--accent); color: var(--accent); background: rgba(200,168,75,0.08); }
+
+  /* ── Zoom controls ── */
+  #zoom-controls {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    z-index: 100;
+  }
+  .zoom-btn {
+    width: 32px; height: 32px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: #d4c898;
+    font-size: 18px;
+    cursor: pointer;
+    border-radius: 2px;
+    display: flex; align-items: center; justify-content: center;
+    transition: border-color 0.12s;
+  }
+  .zoom-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* ── Toast ── */
+  #toast {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%) translateY(60px);
+    background: var(--dim);
+    border: 1px solid var(--border);
+    color: #d4c898;
+    font-size: 12px;
+    padding: 8px 18px;
+    border-radius: 2px;
+    transition: transform 0.2s;
+    z-index: 300;
+    pointer-events: none;
+    white-space: nowrap;
+  }
+  #toast.show { transform: translateX(-50%) translateY(0); }
+
+  /* scrollbar */
+  ::-webkit-scrollbar { width: 5px; }
+  ::-webkit-scrollbar-track { background: var(--panel); }
+  ::-webkit-scrollbar-thumb { background: var(--dim); border-radius: 2px; }
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<div id="header">
+  <h1>Field Intelligence</h1>
+  <span class="sep">·</span>
+  <span id="pin-count">0 entries</span>
+  <button class="tool-btn" id="btn-toggle-list" title="View all entries">
+    <svg width="13" height="13" viewBox="0 0 13 13" fill="none">
+      <rect y="0" width="13" height="1.5" rx="0.75" fill="currentColor"/>
+      <rect y="5" width="13" height="1.5" rx="0.75" fill="currentColor"/>
+      <rect y="10" width="13" height="1.5" rx="0.75" fill="currentColor"/>
+    </svg>
+    All entries
+  </button>
+  <button class="tool-btn" id="btn-export" title="Download backup JSON">
+    <svg width="13" height="13" viewBox="0 0 13 13" fill="none">
+      <path d="M6.5 1v8M3.5 6l3 3 3-3M1.5 11.5h10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    Export
+  </button>
+  <button class="tool-btn" id="btn-import" title="Load backup or shared JSON">
+    <svg width="13" height="13" viewBox="0 0 13 13" fill="none">
+      <path d="M6.5 9V1M3.5 4l3-3 3 3M1.5 11.5h10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    Import
+  </button>
+  <input type="file" id="import-file" accept=".json,application/json" style="display:none;">
+  <span id="hint">Click the map to drop an intelligence marker</span>
+</div>
+
+<!-- Map -->
+<div id="map-wrap">
+  <div id="map-stage">
+    <img id="map-img" src="field-map.jpg" alt="Keizaal Field Map" draggable="false">
+  </div>
+</div>
+
+<!-- Zoom controls -->
+<div id="zoom-controls">
+  <button class="zoom-btn" id="btn-zoom-in" title="Zoom in">+</button>
+  <button class="zoom-btn" id="btn-zoom-out" title="Zoom out">−</button>
+  <button class="zoom-btn" id="btn-zoom-reset" title="Reset view" style="font-size:12px;">⌂</button>
+</div>
+
+<!-- Notes list panel -->
+<div id="list-panel">
+  <div id="list-header">
+    <h2>Intelligence Log</h2>
+    <button id="btn-close-list">×</button>
+  </div>
+  <div id="notes-list">
+    <div id="list-empty">No entries yet.<br>Click the map to begin.</div>
+  </div>
+</div>
+
+<!-- Note editor panel -->
+<div id="panel">
+  <div id="panel-header">
+    <div style="flex:1;min-width:0;">
+      <input id="title-input" type="text" placeholder="Location name…" maxlength="80" autocomplete="off" spellcheck="false">
+      <div id="panel-coords"></div>
+    </div>
+    <button id="btn-close-panel">×</button>
+  </div>
+  <div id="note-body">
+    <textarea id="note-textarea" placeholder="Intelligence report…&#10;&#10;Describe what you observed: guard patterns, passage routes, persons of interest, hidden caches, hazards…" spellcheck="false"></textarea>
+  </div>
+  <div id="panel-footer">
+    <span id="save-status"></span>
+    <button id="btn-delete">Remove marker</button>
+  </div>
+</div>
+
+<!-- Toast -->
+<div id="toast"></div>
+
+<script>
+(() => {
+  // ── Storage ──────────────────────────────────────────────
+  const STORE_KEY = 'scout_map_pins_v1';
+
+  function loadPins() {
+    try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; }
+    catch { return {}; }
+  }
+  function savePins(pins) {
+    localStorage.setItem(STORE_KEY, JSON.stringify(pins));
+  }
+
+  // pins: { [id]: { id, x, y, title, note, created } }
+  // x, y are fractions of the natural map image size (0–1)
+  let pins = loadPins();
+
+  // ── State ─────────────────────────────────────────────────
+  let selectedId = null;
+  let saveTimer  = null;
+
+  // ── Elements ──────────────────────────────────────────────
+  const mapWrap     = document.getElementById('map-wrap');
+  const mapStage    = document.getElementById('map-stage');
+  const mapImg      = document.getElementById('map-img');
+  const panel       = document.getElementById('panel');
+  const listPanel   = document.getElementById('list-panel');
+  const titleInput  = document.getElementById('title-input');
+  const noteTA      = document.getElementById('note-textarea');
+  const coordsEl    = document.getElementById('panel-coords');
+  const saveStatus  = document.getElementById('save-status');
+  const pinCount    = document.getElementById('pin-count');
+  const notesList   = document.getElementById('notes-list');
+  const toast       = document.getElementById('toast');
+  const importFile  = document.getElementById('import-file');
+
+  // ── Pan / Zoom ────────────────────────────────────────────
+  let scale   = 1;
+  let centerX = 0;   // image-space x currently at viewport center
+  let centerY = 0;   // image-space y currently at viewport center
+  let imgW    = 0;
+  let imgH    = 0;
+
+  function applyTransform() {
+    const vw = mapWrap.clientWidth;
+    const vh = mapWrap.clientHeight;
+    const tx = vw / 2 - imgW / 2 - scale * (centerX - imgW / 2);
+    const ty = vh / 2 - imgH / 2 - scale * (centerY - imgH / 2);
+    mapStage.style.transform = `translate(${tx}px,${ty}px) scale(${scale})`;
+  }
+
+  function screenToImage(sx, sy) {
+    const vw = mapWrap.clientWidth;
+    const vh = mapWrap.clientHeight;
+    return {
+      x: centerX + (sx - vw / 2) / scale,
+      y: centerY + (sy - vh / 2) / scale
+    };
+  }
+
+  function clampCenter() {
+    const vw = mapWrap.clientWidth;
+    const vh = mapWrap.clientHeight;
+    const scaledW = imgW * scale;
+    const scaledH = imgH * scale;
+
+    if (scaledW <= vw) {
+      centerX = imgW / 2;
+    } else {
+      const halfVisibleW = (vw / 2) / scale;
+      centerX = Math.max(halfVisibleW, Math.min(imgW - halfVisibleW, centerX));
+    }
+    if (scaledH <= vh) {
+      centerY = imgH / 2;
+    } else {
+      const halfVisibleH = (vh / 2) / scale;
+      centerY = Math.max(halfVisibleH, Math.min(imgH - halfVisibleH, centerY));
+    }
+  }
+
+  function fitMap() {
+    const vw = mapWrap.clientWidth;
+    const vh = mapWrap.clientHeight;
+    const sx = vw / imgW;
+    const sy = vh / imgH;
+    scale   = Math.min(sx, sy, 1);
+    centerX = imgW / 2;
+    centerY = imgH / 2;
+    applyTransform();
+  }
+
+  mapImg.addEventListener('load', () => {
+    imgW = mapImg.naturalWidth;
+    imgH = mapImg.naturalHeight;
+    fitMap();
+    renderAllPins();
+  });
+  if (mapImg.complete && mapImg.naturalWidth) {
+    imgW = mapImg.naturalWidth;
+    imgH = mapImg.naturalHeight;
+    fitMap();
+    renderAllPins();
+  }
+
+  // Zoom buttons
+  document.getElementById('btn-zoom-in').addEventListener('click', () => zoomAt(mapWrap.clientWidth/2, mapWrap.clientHeight/2, 1.25));
+  document.getElementById('btn-zoom-out').addEventListener('click', () => zoomAt(mapWrap.clientWidth/2, mapWrap.clientHeight/2, 0.8));
+  document.getElementById('btn-zoom-reset').addEventListener('click', fitMap);
+
+  function zoomAt(cx, cy, factor) {
+    const newScale = Math.max(0.2, Math.min(5, scale * factor));
+    if (newScale === scale) return;
+
+    const anchor = screenToImage(cx, cy);
+    const vw = mapWrap.clientWidth;
+    const vh = mapWrap.clientHeight;
+
+    scale = newScale;
+    centerX = anchor.x - (cx - vw / 2) / scale;
+    centerY = anchor.y - (cy - vh / 2) / scale;
+
+    clampCenter();
+    applyTransform();
+  }
+
+  // Wheel zoom
+  mapWrap.addEventListener('wheel', e => {
+    e.preventDefault();
+    const rect  = mapWrap.getBoundingClientRect();
+    const cx    = e.clientX - rect.left;
+    const cy    = e.clientY - rect.top;
+    const delta = e.deltaY < 0 ? 1.12 : 0.89;
+    zoomAt(cx, cy, delta);
+  }, { passive: false });
+
+  // Pan via drag
+  let dragging     = false;
+  let dragStartX   = 0;
+  let dragStartY   = 0;
+  let centerStartX = 0;
+  let centerStartY = 0;
+  let moved        = false;
+
+  mapWrap.addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    dragging     = true;
+    moved        = false;
+    dragStartX   = e.clientX;
+    dragStartY   = e.clientY;
+    centerStartX = centerX;
+    centerStartY = centerY;
+    mapWrap.style.cursor = 'grabbing';
+  });
+  window.addEventListener('mousemove', e => {
+    if (!dragging) return;
+    const dx = e.clientX - dragStartX;
+    const dy = e.clientY - dragStartY;
+    if (Math.abs(dx) + Math.abs(dy) > 4) moved = true;
+    centerX = centerStartX - dx / scale;
+    centerY = centerStartY - dy / scale;
+    clampCenter();
+    applyTransform();
+  });
+  window.addEventListener('mouseup', e => {
+    if (!dragging) return;
+    dragging = false;
+    mapWrap.style.cursor = 'crosshair';
+  });
+
+  // ── Click to place pin ────────────────────────────────────
+  mapWrap.addEventListener('click', e => {
+    if (moved) return;
+    if (e.target.closest('.pin')) return;
+
+    const rect  = mapWrap.getBoundingClientRect();
+    const pt    = screenToImage(e.clientX - rect.left, e.clientY - rect.top);
+    const fx    = pt.x / imgW;
+    const fy    = pt.y / imgH;
+    if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return;
+
+    const id = 'pin_' + Date.now();
+    pins[id] = { id, x: fx, y: fy, title: '', note: '', created: Date.now() };
+    savePins(pins);
+    renderPin(id);
+    updatePinCount();
+    updateList();
+    selectPin(id);
+    showToast('Marker placed');
+  });
+
+  // ── Pin rendering ─────────────────────────────────────────
+  function pinSVG(selected) {
+    const col = selected ? '#e8c86b' : '#c8a84b';
+    return `<svg viewBox="0 0 22 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path d="M11 1C6.03 1 2 5.03 2 10c0 6.5 9 17 9 17s9-10.5 9-17c0-4.97-4.03-9-9-9z"
+        fill="${col}" fill-opacity="0.9" stroke="#1a1710" stroke-width="1.2"/>
+      <circle cx="11" cy="10" r="3.5" fill="#1a1710" fill-opacity="0.6"/>
+    </svg>`;
+  }
+
+  function renderPin(id) {
+    const p   = pins[id];
+    const el  = document.createElement('div');
+    el.className = 'pin';
+    el.dataset.id = id;
+    el.innerHTML = pinSVG(false);
+    positionPin(el, p);
+    el.addEventListener('click', e => {
+      e.stopPropagation();
+      selectPin(id);
+    });
+    mapStage.appendChild(el);
+  }
+
+  function positionPin(el, p) {
+    el.style.left = (p.x * imgW) + 'px';
+    el.style.top  = (p.y * imgH) + 'px';
+  }
+
+  function renderAllPins() {
+    document.querySelectorAll('.pin').forEach(el => el.remove());
+    if (!imgW || !imgH) return;
+    Object.keys(pins).forEach(renderPin);
+    updatePinCount();
+  }
+
+  function updatePinStyles() {
+    document.querySelectorAll('.pin').forEach(el => {
+      const id = el.dataset.id;
+      el.innerHTML = pinSVG(id === selectedId);
+    });
+  }
+
+  // ── Select pin ────────────────────────────────────────────
+  function selectPin(id) {
+    selectedId = id;
+    updatePinStyles();
+    const p = pins[id];
+
+    titleInput.value = p.title || '';
+    noteTA.value     = p.note  || '';
+    coordsEl.textContent = `${Math.round(p.x * 100)}% east · ${Math.round(p.y * 100)}% south`;
+    saveStatus.textContent = '';
+    saveStatus.className   = '';
+
+    panel.classList.add('open');
+    listPanel.classList.remove('open');
+
+    titleInput.focus();
+    updateList();
+  }
+
+  function deselectPin() {
+    selectedId = null;
+    updatePinStyles();
+    panel.classList.remove('open');
+    updateList();
+  }
+
+  // ── Auto-save on edit ─────────────────────────────────────
+  function scheduleAutoSave() {
+    if (!selectedId) return;
+    saveStatus.textContent = 'saving…';
+    saveStatus.className   = '';
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(doSave, 600);
+  }
+
+  function doSave() {
+    if (!selectedId || !pins[selectedId]) return;
+    clearTimeout(saveTimer);
+    pins[selectedId].title = titleInput.value.trim();
+    pins[selectedId].note  = noteTA.value;
+    savePins(pins);
+    saveStatus.textContent = 'Saved';
+    saveStatus.className   = 'saved';
+    updateList();
+    updatePinCount();
+  }
+
+  titleInput.addEventListener('input', scheduleAutoSave);
+  noteTA.addEventListener('input', scheduleAutoSave);
+
+  // ── Delete pin ────────────────────────────────────────────
+  document.getElementById('btn-delete').addEventListener('click', () => {
+    if (!selectedId) return;
+    const el = document.querySelector(`.pin[data-id="${selectedId}"]`);
+    if (el) el.remove();
+    delete pins[selectedId];
+    savePins(pins);
+    deselectPin();
+    updatePinCount();
+    updateList();
+    showToast('Marker removed');
+  });
+
+  // ── Close panel ───────────────────────────────────────────
+  document.getElementById('btn-close-panel').addEventListener('click', () => {
+    doSave();
+    deselectPin();
+  });
+
+  // ── Export / Import ───────────────────────────────────────
+  document.getElementById('btn-export').addEventListener('click', () => {
+    doSave(); // flush any pending edits first
+    const count = Object.keys(pins).length;
+    if (count === 0) {
+      showToast('No markers to export');
+      return;
+    }
+    const payload = {
+      app: 'field-intelligence-scout-map',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      pins: pins
+    };
+    const json = JSON.stringify(payload, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement('a');
+    const date = new Date().toISOString().slice(0, 10);
+    a.href     = url;
+    a.download = `scout-map-${date}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`Exported ${count} ${count === 1 ? 'entry' : 'entries'}`);
+  });
+
+  document.getElementById('btn-import').addEventListener('click', () => {
+    importFile.value = ''; // allow re-importing the same file
+    importFile.click();
+  });
+
+  importFile.addEventListener('change', e => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = ev => {
+      try {
+        const parsed = JSON.parse(ev.target.result);
+        // Support both wrapped export format and raw pins object
+        const rawPins = (parsed && typeof parsed.pins === 'object' && !Array.isArray(parsed.pins))
+          ? parsed.pins
+          : parsed;
+
+        if (!rawPins || typeof rawPins !== 'object' || Array.isArray(rawPins)) {
+          throw new Error('Invalid format');
+        }
+
+        const validEntries = {};
+        for (const [key, val] of Object.entries(rawPins)) {
+          if (val && typeof val.x === 'number' && typeof val.y === 'number') {
+            const id = String(val.id || key);
+            validEntries[id] = {
+              id: id,
+              x: Math.max(0, Math.min(1, val.x)),
+              y: Math.max(0, Math.min(1, val.y)),
+              title: typeof val.title === 'string' ? val.title : '',
+              note: typeof val.note === 'string' ? val.note : '',
+              created: typeof val.created === 'number' ? val.created : Date.now()
+            };
+          }
+        }
+
+        const importCount = Object.keys(validEntries).length;
+        if (importCount === 0) {
+          showToast('No valid markers found in file');
+          return;
+        }
+
+        const existingCount = Object.keys(pins).length;
+        if (existingCount > 0) {
+          const merge = confirm(
+            `Found ${importCount} marker(s) in file.\n\n` +
+            `Click OK to MERGE with your current ${existingCount} marker(s).\n` +
+            `Click Cancel to OVERWRITE your current map.`
+          );
+          if (merge) {
+            for (const [id, entry] of Object.entries(validEntries)) {
+              // Avoid ID collision if two players dropped pins at the exact same millisecond
+              let targetId = id;
+              while (pins[targetId] && (pins[targetId].x !== entry.x || pins[targetId].y !== entry.y)) {
+                targetId = id + '_' + Math.floor(Math.random() * 10000);
+              }
+              pins[targetId] = { ...entry, id: targetId };
+            }
+          } else {
+            pins = validEntries;
+          }
+        } else {
+          pins = validEntries;
+        }
+
+        savePins(pins);
+        deselectPin();
+        renderAllPins();
+        updateList();
+        showToast(`Loaded ${importCount} ${importCount === 1 ? 'entry' : 'entries'}`);
+      } catch (err) {
+        showToast('Failed to read JSON file');
+      }
+    };
+    reader.readAsText(file);
+  });
+
+  // ── Notes list ────────────────────────────────────────────
+  document.getElementById('btn-toggle-list').addEventListener('click', () => {
+    listPanel.classList.toggle('open');
+    panel.classList.remove('open');
+    selectedId = null;
+    updatePinStyles();
+  });
+  document.getElementById('btn-close-list').addEventListener('click', () => {
+    listPanel.classList.remove('open');
+  });
+
+  function updateList() {
+    const sorted = Object.values(pins).sort((a,b) => b.created - a.created);
+    if (sorted.length === 0) {
+      notesList.innerHTML = '<div id="list-empty">No entries yet.<br>Click the map to begin.</div>';
+      return;
+    }
+    notesList.innerHTML = sorted.map(p => {
+      const title   = p.title || 'Unnamed location';
+      const preview = p.note  ? p.note.slice(0, 60).replace(/\n/g,' ') : '—';
+      const active  = p.id === selectedId ? 'active' : '';
+      return `<div class="note-item ${active}" data-id="${p.id}">
+        <div class="note-item-title">${esc(title)}</div>
+        <div class="note-item-preview">${esc(preview)}</div>
+      </div>`;
+    }).join('');
+    notesList.querySelectorAll('.note-item').forEach(el => {
+      el.addEventListener('click', () => {
+        const id = el.dataset.id;
+        listPanel.classList.remove('open');
+        selectPin(id);
+        scrollToPin(id);
+      });
+    });
+  }
+
+  function scrollToPin(id) {
+    const p = pins[id];
+    if (!p) return;
+    centerX = p.x * imgW;
+    centerY = p.y * imgH;
+    clampCenter();
+    applyTransform();
+  }
+
+  // ── Pin count ─────────────────────────────────────────────
+  function updatePinCount() {
+    const n = Object.keys(pins).length;
+    pinCount.textContent = n === 1 ? '1 entry' : `${n} entries`;
+  }
+
+  // ── Toast ─────────────────────────────────────────────────
+  let toastTimer;
+  function showToast(msg) {
+    toast.textContent = msg;
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 1800);
+  }
+
+  // ── Escape key ────────────────────────────────────────────
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      doSave();
+      deselectPin();
+      listPanel.classList.remove('open');
+    }
+  });
+
+  // ── Utility ───────────────────────────────────────────────
+  function esc(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  // ── Init ──────────────────────────────────────────────────
+  updatePinCount();
+  updateList();
+
+})();
+</script>
+</body>
+</html>
